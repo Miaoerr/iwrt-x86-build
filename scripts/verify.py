@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Verify the ImageBuilder result for iwrt and stage release assets."""
+import glob
+import gzip
+import hashlib
+import json
+import os
+import re
+import shutil
+import struct
+import sys
+
+
+def read_names(path):
+    out = []
+    for line in open(path, encoding="utf-8"):
+        s = line.strip()
+        if s and not s.startswith("#"):
+            out.append(s)
+    return out
+
+
+def main():
+    version = sys.argv[1]
+    root = os.environ.get("GITHUB_WORKSPACE", os.getcwd())
+    cfg = json.load(open(os.path.join(root, "builder.json")))
+    work = os.path.join(root, "work")
+    ibdir = open(os.path.join(work, "ibdir.txt")).read().strip()
+    fwdir = os.path.join(work, ibdir, "bin", "targets", "x86", "64")
+    img_name = f"immortalwrt-{version}-{cfg['image_suffix']}-x86-64-generic-ext4-combined-efi.img.gz"
+    img_path = os.path.join(fwdir, img_name)
+    man_name = f"immortalwrt-{version}-{cfg['image_suffix']}-x86-64-generic.manifest"
+    man_path = os.path.join(fwdir, man_name)
+
+    errors = []
+    required = read_names(os.path.join(root, "assert", "required.txt"))
+    forbidden = read_names(os.path.join(root, "assert", "forbidden.txt"))
+    pkgs = read_names(os.path.join(root, "pkgs-all.txt"))
+
+    # manifest
+    if not os.path.isfile(man_path):
+        errors.append(f"manifest not found: {man_path}")
+        man_names = set()
+    else:
+        man_names = {l.split(" - ", 1)[0].strip() for l in open(man_path, encoding="utf-8") if l.strip()}
+    for p in required:
+        if p not in man_names:
+            errors.append(f"manifest missing required package: {p}")
+    for p in forbidden:
+        if p in man_names:
+            errors.append(f"manifest contains forbidden package: {p}")
+    missing_req = [p for p in pkgs if p not in man_names]
+    if missing_req:
+        errors.append(f"manifest missing requested packages: {missing_req[:10]} (total {len(missing_req)})")
+    if len(man_names) != cfg["expected_manifest_count"]:
+        errors.append(f"manifest count {len(man_names)} != expected {cfg['expected_manifest_count']}")
+
+    # image exists
+    if not os.path.isfile(img_path):
+        errors.append(f"image not found: {img_path}")
+        cand = glob.glob(os.path.join(fwdir, "*ext4-combined-efi.img.gz"))
+        errors.append(f"candidates: {cand}")
+
+    info = {}
+    if os.path.isfile(img_path):
+        sz = os.path.getsize(img_path)
+        h = hashlib.sha256(open(img_path, "rb").read()).hexdigest()
+        with open(img_path, "rb") as f:
+            f.seek(-4, os.SEEK_END)
+            isize = struct.unpack("<I", f.read(4))[0]
+        # GPT from first 64 KiB decompressed
+        head = gzip.open(img_path, "rb").read(65536)
+        if head[0x1FE:0x200] != b"\x55\xaa":
+            errors.append("missing MBR signature")
+        # GPT header at LBA1
+        hdr = head[512:512 + 92]
+        if hdr[:8] != b"EFI PART":
+            errors.append("missing GPT signature")
+        else:
+            part_lba = struct.unpack_from("<Q", hdr, 72)[0]
+            nparts = struct.unpack_from("<I", hdr, 80)[0]
+            esize = struct.unpack_from("<I", hdr, 84)[0]
+            entries = {}
+            for i in range(nparts):
+                off = part_lba * 512 + i * esize
+                e = head[off:off + esize]
+                if len(e) < 56:
+                    break
+                type_guid = e[:16]
+                if type_guid == b"\x00" * 16:
+                    continue
+                first, last = struct.unpack_from("<QQ", e, 32)
+                name = e[56:128].decode("utf-16-le", "ignore").rstrip("\x00")
+                entries[i + 1] = {"first": first, "last": last, "sectors": last - first + 1, "name": name}
+            info["partitions"] = entries
+            # expected: 1=Linux filesystem 512..66047 (32M), 2=Linux fs 66048.. expected rootfs, 128=BIOS boot 34..511
+            if 1 not in entries or 2 not in entries or 128 not in entries:
+                errors.append(f"GPT partitions unexpected: {entries}")
+            else:
+                p1, p2, p128 = entries[1], entries[2], entries[128]
+                if p1["first"] != cfg["expected_boot_start"] or p1["sectors"] != cfg["expected_kernel_sectors"]:
+                    errors.append(f"partition1 layout changed: {p1}")
+                if p2["first"] != cfg["expected_rootfs_start"] or p2["sectors"] != cfg["expected_rootfs_sectors"]:
+                    errors.append(f"partition2 layout changed: {p2}")
+                if p128["first"] != 34 or p128["sectors"] != 478:
+                    errors.append(f"BIOS boot partition changed: {p128}")
+                if (p2["last"] + 1) * 512 > cfg["max_image_bytes"]:
+                    errors.append(f"image end {(p2['last']+1)*512} exceeds disk {cfg['max_image_bytes']}")
+        if isize > cfg["max_image_bytes"]:
+            errors.append(f"uncompressed image {isize} > disk {cfg['max_image_bytes']}")
+        if "partitions" in info and 2 in info["partitions"]:
+            if isize < (info["partitions"][2]["last"] + 1) * 512:
+                errors.append(f"uncompressed size {isize} smaller than partition end {(info['partitions'][2]['last']+1)*512}")
+        info.update({"size_compressed": sz, "sha256": h, "size_uncompressed": isize})
+
+    # compare with ImageBuilder sha256sums
+    sums_path = os.path.join(work, "sha256sums")
+    if os.path.isfile(img_path) and os.path.isfile(sums_path):
+        ib_expected = None
+        for line in open(sums_path, encoding="utf-8"):
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].lstrip("*") == img_name:
+                ib_expected = parts[0]
+        if ib_expected and ib_expected != info.get("sha256"):
+            errors.append(f"sha256 mismatch vs ImageBuilder sha256sums: {ib_expected}")
+        elif not ib_expected:
+            errors.append(f"{img_name} not found in ImageBuilder sha256sums")
+
+    print(f"=== verify {version} ===")
+    print(f"manifest packages: {len(man_names)}")
+    print(json.dumps(info, indent=2, ensure_ascii=False))
+    if errors:
+        for e in errors:
+            print("ERROR:", e)
+        sys.exit(1)
+
+    art = os.path.join(root, "artifacts")
+    shutil.rmtree(art, ignore_errors=True)
+    os.makedirs(art)
+    shutil.copy2(img_path, os.path.join(art, img_name))
+    shutil.copy2(man_path, os.path.join(art, man_name))
+    lines = []
+    for f in sorted(os.listdir(art)):
+        fp = os.path.join(art, f)
+        if os.path.isfile(fp):
+            h = hashlib.sha256(open(fp, "rb").read()).hexdigest()
+            lines.append(f"{h}  {f}")
+    with open(os.path.join(art, "SHA256SUMS.txt"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n")
+    print("ALL ASSERTIONS PASSED; artifacts staged in", art)
+    print("image sha256:", info["sha256"])
+    print("image compressed bytes:", info["size_compressed"], "uncompressed bytes:", info["size_uncompressed"])
+
+
+if __name__ == "__main__":
+    main()

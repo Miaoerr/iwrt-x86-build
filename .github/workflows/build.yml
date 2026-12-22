@@ -1,0 +1,77 @@
+name: Build iwrt x86 firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'ImmortalWrt stable version (e.g. 25.12.2) or latest'
+        type: string
+        required: true
+        default: latest
+  schedule:
+    - cron: '0 19 * * 0'   # Monday 03:00 CST
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: iwrt-x86-build
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    outputs:
+      should: ${{ steps.decide.outputs.should }}
+      version: ${{ steps.decide.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Decide build
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: python3 scripts/gate.py
+
+  build:
+    needs: gate
+    if: needs.gate.outputs.should == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq make gcc g++ gawk unzip zstd file
+      - name: Build ImageBuilder image
+        run: bash scripts/build.sh "$VERSION"
+      - name: Verify image layout, manifest and hash
+        run: python3 scripts/verify.py "$VERSION"
+      - name: Publish release
+        run: |
+          set -euo pipefail
+          STAMP="$(date -u +%Y%m%d-%H%M%S)"
+          TAG="iwrt-x86-${VERSION}-${STAMP}"
+          TITLE="ImmortalWrt x86_64 ${VERSION} rootfs4063 ${STAMP}"
+          cat > work/notes.md <<EOF
+          Official ImmortalWrt x86/64 generic ImageBuilder build (${VERSION}).
+          rootfs partition: 4063 MiB (whole image fits current 4 GiB iwrt disk: 4294967296 bytes).
+          packages: $(wc -w < pkgs-all.txt) requested (manifest in assets; OpenClash included; forbidden packages excluded).
+          first flash from the current manually-expanded iwrt layout: full-disk write (keep settings) -> becomes 32MiB boot + 4063MiB rootfs.
+          later images built with the same 4063 setting match this layout and sysupgrade writes in-place.
+          ImageBuilder: https://downloads.immortalwrt.org/releases/${VERSION}/targets/x86/64/
+          EOF
+          gh release create "$TAG" artifacts/* -R "$GITHUB_REPOSITORY" -t "$TITLE" -F work/notes.md
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## iwrt x86 ImageBuilder ${VERSION}"
+            echo "- result: ${{ job.status }}"
+            echo "- workflow: ${{ github.run_id }}"
+          } >> "$GITHUB_STEP_SUMMARY"
