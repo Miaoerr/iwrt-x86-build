@@ -68,7 +68,7 @@ jobs:
           Official ImmortalWrt x86/64 generic ImageBuilder build (${VERSION}).
           boot partition: ${BOOT_MB} MiB; rootfs partition: ${ROOT_MB} MiB.
           whole image fits the 4 GiB iwrt disk (4294967296 bytes); GPT layout is verified in the workflow log.
-          packages: $(wc -w < pkgs-all.txt) requested (manifest in assets; OpenClash included; forbidden packages excluded).
+          packages: $(wc -w < extra-packages.txt) extra + official defaults (must-keep: $(wc -w < must-keep.txt)); manifest in assets; OpenClash included.
           first flash from the current iwrt layout: full-disk write (keep settings) -> becomes ${BOOT_MB}MiB boot + ${ROOT_MB}MiB rootfs.
           later images built with the same ${BOOT_MB}/${ROOT_MB} setting match this layout and sysupgrade writes in-place.
           ImageBuilder: https://downloads.immortalwrt.org/releases/${VERSION}/targets/x86/64/
