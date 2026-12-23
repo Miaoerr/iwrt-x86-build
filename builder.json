@@ -11,7 +11,6 @@
   "expected_rootfs_start": 262656,
   "max_image_bytes": 4294967296,
   "expected_uncompressed_bytes": 4294213120,
-  "expected_manifest_count": 435,
   "image_suffix": "rootfs4gfit128",
   "releases_base": "https://downloads.immortalwrt.org",
   "versions_url": "https://downloads.immortalwrt.org/.versions.json"

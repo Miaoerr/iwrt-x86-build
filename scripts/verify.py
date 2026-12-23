@@ -35,7 +35,14 @@ def main():
     errors = []
     required = read_names(os.path.join(root, "assert", "required.txt"))
     forbidden = read_names(os.path.join(root, "assert", "forbidden.txt"))
-    pkgs = read_names(os.path.join(root, "pkgs-all.txt"))
+    extra = read_names(os.path.join(root, "extra-packages.txt"))
+    must_keep = read_names(os.path.join(root, "must-keep.txt"))
+    official_path = os.path.join(work, "official.manifest")
+    official_names = set()
+    if not os.path.isfile(official_path):
+        errors.append(f"official manifest not found: {official_path}")
+    else:
+        official_names = {l.split()[0] for l in open(official_path, encoding="utf-8") if l.strip()}
 
     # Validate the configured partition arithmetic before trusting the image.
     # x86 GPT layout: p1 starts at 512, p2 starts right after p1, and the
@@ -71,11 +78,10 @@ def main():
     for p in forbidden:
         if p in man_names:
             errors.append(f"manifest contains forbidden package: {p}")
-    missing_req = [p for p in pkgs if p not in man_names]
+    expected = official_names | set(extra) | set(must_keep)
+    missing_req = sorted(expected - man_names)
     if missing_req:
-        errors.append(f"manifest missing requested packages: {missing_req[:10]} (total {len(missing_req)})")
-    if len(man_names) != cfg["expected_manifest_count"]:
-        errors.append(f"manifest count {len(man_names)} != expected {cfg['expected_manifest_count']}")
+        errors.append(f"manifest missing expected packages: {missing_req[:20]} (total {len(missing_req)})")
 
     # image exists
     if not os.path.isfile(img_path):
@@ -149,6 +155,7 @@ def main():
             errors.append(f"{img_name} not found in ImageBuilder sha256sums")
 
     print(f"=== verify {version} ===")
+    print(f"official default packages: {len(official_names)}; extra: {len(extra)}; must-keep: {len(must_keep)}")
     print(f"manifest packages: {len(man_names)}")
     print(json.dumps(info, indent=2, ensure_ascii=False))
     if errors:

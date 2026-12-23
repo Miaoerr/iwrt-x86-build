@@ -31,6 +31,7 @@ cd "$WORK"
 echo "== download ImageBuilder ${VERSION} =="
 curl -fsSL --retry 3 -o "$IB_TAR" "$BASE/$IB_TAR"
 curl -fsSL --retry 3 -o sha256sums "$BASE/sha256sums"
+curl -fsSL --retry 3 -o official.manifest "$BASE/immortalwrt-${VERSION}-x86-64.manifest"
 
 echo "== verify ImageBuilder sha256 =="
 awk -v f="$IB_TAR" '$2==("*" f) || $2==f {print $1"  "f}' sha256sums > ib.sha256
@@ -62,7 +63,10 @@ grep -E '^CONFIG_TARGET_(KERNEL|ROOTFS)_PARTSIZE=' .config
 
 export TMPDIR="$WORK/tmp"
 export HOME="$WORK/home"
-PKGS="$(cat "${ROOT}/pkgs-all.txt")"
+EXTRA_PKGS="$(grep -vE '^\s*(#|$)' "${ROOT}/extra-packages.txt" | tr '\n' ' ')"
+MUST_KEEP="$(grep -vE '^\s*(#|$)' "${ROOT}/must-keep.txt" | tr '\n' ' ')"
+PKGS="${EXTRA_PKGS} ${MUST_KEEP}"
+echo "extra packages: $(wc -w <<< "$EXTRA_PKGS"), must-keep: $(wc -w <<< "$MUST_KEEP")"
 
 echo "== make image: PROFILE=generic KERNEL_PARTSIZE=${KERNEL_PARTSIZE} ROOTFS_PARTSIZE=${ROOTFS_PARTSIZE} EXTRA_IMAGE_NAME=${EXTRA_NAME} =="
 set +e

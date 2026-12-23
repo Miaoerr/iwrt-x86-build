@@ -6,6 +6,14 @@ ImageBuilder builds on a PVE VM.
 ## Key idea
 
 - Use the official `downloads.immortalwrt.org` ImageBuilder of a fixed stable version.
+- **Official default packages are not listed here**: ImageBuilder always adds
+  `DEFAULT_PACKAGES` + profile packages + kernel automatically.
+- `extra-packages.txt` = only the user's extra packages (installed packages not in the
+  official default manifest; currently 202, including zerotier/tailscale/openclash/etc.).
+- `must-keep.txt` = empty by default. Only put official-default packages that might be
+  removed by upstream but must be kept; currently none.
+- `assert/forbidden.txt` = empty by default (optional build assertion for packages the
+  user explicitly removed; not a ban on official defaults).
 - Fixed **128 MiB boot partition + 3967 MiB rootfs**:
   - `CONFIG_TARGET_KERNEL_PARTSIZE=128` (set in the ImageBuilder `.config`)
   - `ROOTFS_PARTSIZE=3967` (passed to `make image`)
@@ -14,10 +22,6 @@ ImageBuilder builds on a PVE VM.
   - Total image is still `4,294,213,120` bytes (uncompressed), fitting the
     **4,294,967,296-byte** (4 GiB) iwrt disk. The 128 MiB `/boot` gives ~120 MiB
     free, enough for the ~29 MB full config backup (including `/etc/openclash`).
-- Package list = `pkgs-all.txt` (435 packages: the original 439 exported from iwrt's
-  `apk list --installed --quiet`, minus the two `luci-app-argon-config` packages
-  that are no longer in the official feed, and minus the old appfilter group
-  `appfilter`, `kmod-oaf`, `luci-app-appfilter`, `luci-i18n-appfilter-zh-cn`).
 - Only `ext4-combined-efi.img.gz` (plus its manifest) is published; ISO/QCOW2/VDI/VMDK/VHDX
   outputs are disabled in the ImageBuilder `.config`.
 - Image suffix: `rootfs4gfit128`.
@@ -33,18 +37,18 @@ ImageBuilder builds on a PVE VM.
 
 1. Gate (`scripts/gate.py`) decides version/should-build.
 2. Downloads official `immortalwrt-imagebuilder-<version>-x86-64.Linux-x86_64.tar.zst`,
-   verifies its sha256 against the target `sha256sums`.
+   verifies its sha256 against the target `sha256sums`, and downloads the official
+   default manifest `immortalwrt-<version>-x86-64.manifest`.
 3. Extracts, disables optional non-disk outputs in `.config`, sets
    `CONFIG_TARGET_KERNEL_PARTSIZE=128` and `CONFIG_TARGET_ROOTFS_PARTSIZE=3967`, runs:
-   `make image PROFILE=generic ROOTFS_PARTSIZE=3967 PACKAGES="$(cat pkgs-all.txt)" EXTRA_IMAGE_NAME=rootfs4gfit128`
+   `make image PROFILE=generic ROOTFS_PARTSIZE=3967 PACKAGES="$(extra-packages.txt) $(must-keep.txt)" EXTRA_IMAGE_NAME=rootfs4gfit128`
 4. `scripts/verify.py`:
    - validates the configured arithmetic first: kernel sectors = 128*2048,
      rootfs sectors = 3967*2048, p2 start = 512 + kernel sectors, partition end
      <= 4,294,967,296 bytes;
-   - manifest: required packages present (`luci-app-openclash`, its deps, tailscale, zerotier, …),
-     forbidden packages absent (passwall, AdGuardHome, MosDNS, SmartDNS, Lucky, EasyTier,
-     vlmcsd, wireguard, cups, cpufreq, argon-config pair, xray-core/chinadns-ng/dns2socks/ipt2socks/geo2txt/geoview),
-     count = 435, all requested packages present;
+   - expected manifest = official default manifest ∪ extra-packages ∪ must-keep;
+     asserts every expected package is present (no fixed manifest count);
+   - forbidden packages (if any) absent; required packages present;
    - GPT layout: p1 `512..262655` (128 MiB), p2 `262656..8387071` (3967 MiB),
      p128 `34..511` (BIOS boot);
    - uncompressed image <= 4,294,967,296 bytes and >= partition end;
@@ -71,7 +75,10 @@ ImageBuilder builds on a PVE VM.
 
 ## Maintain
 
-- Add/remove packages: edit `pkgs-all.txt` (names as from `apk list --installed --quiet`).
+- Add/remove your extra packages: edit `extra-packages.txt` (one per line).
+- Add an official-default package that must survive upstream removal: edit `must-keep.txt`.
+- Official default additions/removals are followed automatically; if an extra or
+  must-keep package disappears/renames upstream, the build fails and needs updating.
 - If a future ImageBuilder changes partition layout, verify.py fails and no release is
   published — inspect and update builder.json only after checking the VM disk layout.
 - Keep `kernel_partsize_mb + rootfs_partsize_mb` within the 4 GiB disk; verify.py checks
