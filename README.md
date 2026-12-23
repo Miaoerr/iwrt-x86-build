@@ -14,9 +14,10 @@ ImageBuilder builds on a PVE VM.
   - Total image is still `4,294,213,120` bytes (uncompressed), fitting the
     **4,294,967,296-byte** (4 GiB) iwrt disk. The 128 MiB `/boot` gives ~120 MiB
     free, enough for the ~29 MB full config backup (including `/etc/openclash`).
-- Package list = `pkgs-all.txt` (439 packages exported from iwrt's
+- Package list = `pkgs-all.txt` (435 packages: the original 439 exported from iwrt's
   `apk list --installed --quiet`, minus the two `luci-app-argon-config` packages
-  that are no longer in the official feed).
+  that are no longer in the official feed, and minus the old appfilter group
+  `appfilter`, `kmod-oaf`, `luci-app-appfilter`, `luci-i18n-appfilter-zh-cn`).
 - Only `ext4-combined-efi.img.gz` (plus its manifest) is published; ISO/QCOW2/VDI/VMDK/VHDX
   outputs are disabled in the ImageBuilder `.config`.
 - Image suffix: `rootfs4gfit128`.
@@ -43,7 +44,7 @@ ImageBuilder builds on a PVE VM.
    - manifest: required packages present (`luci-app-openclash`, its deps, tailscale, zerotier, …),
      forbidden packages absent (passwall, AdGuardHome, MosDNS, SmartDNS, Lucky, EasyTier,
      vlmcsd, wireguard, cups, cpufreq, argon-config pair, xray-core/chinadns-ng/dns2socks/ipt2socks/geo2txt/geoview),
-     count = 439, all requested packages present;
+     count = 435, all requested packages present;
    - GPT layout: p1 `512..262655` (128 MiB), p2 `262656..8387071` (3967 MiB),
      p128 `34..511` (BIOS boot);
    - uncompressed image <= 4,294,967,296 bytes and >= partition end;

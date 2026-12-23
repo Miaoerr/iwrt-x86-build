@@ -32,3 +32,7 @@ dns2socks
 ipt2socks
 geo2txt
 geoview
+appfilter
+kmod-oaf
+luci-app-appfilter
+luci-i18n-appfilter-zh-cn
