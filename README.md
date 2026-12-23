@@ -6,14 +6,20 @@ ImageBuilder builds on a PVE VM.
 ## Key idea
 
 - Use the official `downloads.immortalwrt.org` ImageBuilder of a fixed stable version.
-- Fixed `ROOTFS_PARTSIZE=4063` (MiB): the generated whole-disk image is
-  `4,294,213,120` bytes (uncompressed), which fits the existing **4,294,967,296-byte**
-  (4 GiB) iwrt disk. (`4064` produces 4,295,261,696 bytes and does NOT fit!)
+- Fixed **128 MiB boot partition + 3967 MiB rootfs**:
+  - `CONFIG_TARGET_KERNEL_PARTSIZE=128` (set in the ImageBuilder `.config`)
+  - `ROOTFS_PARTSIZE=3967` (passed to `make image`)
+  - GPT layout: p1 `512..262655` (262144 sectors = 128 MiB),
+    p2 `262656..8387071` (8124416 sectors = 3967 MiB), p128 `34..511` (BIOS boot).
+  - Total image is still `4,294,213,120` bytes (uncompressed), fitting the
+    **4,294,967,296-byte** (4 GiB) iwrt disk. The 128 MiB `/boot` gives ~120 MiB
+    free, enough for the ~29 MB full config backup (including `/etc/openclash`).
 - Package list = `pkgs-all.txt` (439 packages exported from iwrt's
   `apk list --installed --quiet`, minus the two `luci-app-argon-config` packages
   that are no longer in the official feed).
 - Only `ext4-combined-efi.img.gz` (plus its manifest) is published; ISO/QCOW2/VDI/VMDK/VHDX
   outputs are disabled in the ImageBuilder `.config`.
+- Image suffix: `rootfs4gfit128`.
 
 ## Triggers
 
@@ -27,39 +33,45 @@ ImageBuilder builds on a PVE VM.
 1. Gate (`scripts/gate.py`) decides version/should-build.
 2. Downloads official `immortalwrt-imagebuilder-<version>-x86-64.Linux-x86_64.tar.zst`,
    verifies its sha256 against the target `sha256sums`.
-3. Extracts, disables optional non-disk outputs in `.config`, runs:
-   `make image PROFILE=generic ROOTFS_PARTSIZE=4063 PACKAGES="$(cat pkgs-all.txt)" EXTRA_IMAGE_NAME=rootfs4gfit`
+3. Extracts, disables optional non-disk outputs in `.config`, sets
+   `CONFIG_TARGET_KERNEL_PARTSIZE=128` and `CONFIG_TARGET_ROOTFS_PARTSIZE=3967`, runs:
+   `make image PROFILE=generic ROOTFS_PARTSIZE=3967 PACKAGES="$(cat pkgs-all.txt)" EXTRA_IMAGE_NAME=rootfs4gfit128`
 4. `scripts/verify.py`:
+   - validates the configured arithmetic first: kernel sectors = 128*2048,
+     rootfs sectors = 3967*2048, p2 start = 512 + kernel sectors, partition end
+     <= 4,294,967,296 bytes;
    - manifest: required packages present (`luci-app-openclash`, its deps, tailscale, zerotier, …),
      forbidden packages absent (passwall, AdGuardHome, MosDNS, SmartDNS, Lucky, EasyTier,
      vlmcsd, wireguard, cups, cpufreq, argon-config pair, xray-core/chinadns-ng/dns2socks/ipt2socks/geo2txt/geoview),
      count = 439, all requested packages present;
-   - gzip trailer/uncompressed size = 4,294,213,120 bytes (≤ 4,294,967,296);
-   - GPT layout: p1 512..66047 (32 MiB), p2 66048..8387071 (8,321,024 sectors = 4063 MiB), p128 34..511 (BIOS boot);
+   - GPT layout: p1 `512..262655` (128 MiB), p2 `262656..8387071` (3967 MiB),
+     p128 `34..511` (BIOS boot);
+   - uncompressed image <= 4,294,967,296 bytes and >= partition end;
    - sha256 matches ImageBuilder's `sha256sums`.
 5. Publishes a GitHub Release with `img.gz`, `.manifest`, `SHA256SUMS.txt`.
 
 ## Flashing (manual, on iwrt)
 
-- First time from the current iwrt layout: current sda2 ends at sector 8388574 vs image
-  8387071 => partition table differs -> sysupgrade (LuCI → System → Backup/Flash Firmware,
-  upload the `.img.gz`, **keep settings** checked) does a **full-disk write** once:
-  32 MiB boot + 4063 MiB rootfs; `/etc` config is restored from sysupgrade backup.
-- Afterwards every image built with the same `ROOTFS_PARTSIZE=4063` has the identical
+- First time from the current iwrt layout (4063 or old 4064.75): partition table differs
+  -> sysupgrade (LuCI → System → Backup/Flash Firmware, upload the `.img.gz`,
+  **keep settings** checked) does a **full-disk write** once: 128 MiB boot + 3967 MiB rootfs.
+  `do_stage2` writes the new image first and then copies the config backup to the new
+  `/boot` (128 MiB), so the ~29 MB backup fits.
+- Afterwards every image built with the same 128/3967 setting has the identical
   partition table; sysupgrade (save_partitions=1 default) writes kernel/rootfs partitions
-  in place and restores config.
+  in place and restores config. No data disk, small-flash mode, keep.d or rc.local hacks
+  are needed; `/etc/openclash` stays on the rootfs.
 - The CI **does not** flash the VM; it only builds/verifies/publishes the image.
-- Official ASU/owut is a different path: ASU max is 4096 MB but its worker has a 600 s
-  timeout (4064/2048 timed out; 1024 succeeded), so 4063 cannot currently be built there.
-  ASU also fails if packages outside official feeds are installed.
+- Official ASU/owut is a different path: official x86 images keep the default 32 MiB
+  boot partition, so a full ~29 MB backup would not fit there; ASU also has a 600 s
+  worker timeout (4064/2048 timed out; 1024 succeeded). To go back to an official
+  32 MiB-boot image, slim the backup first or flash without keep-settings and restore
+  a manually saved backup via Web upload (`/tmp`).
 
 ## Maintain
 
 - Add/remove packages: edit `pkgs-all.txt` (names as from `apk list --installed --quiet`).
 - If a future ImageBuilder changes partition layout, verify.py fails and no release is
   published — inspect and update builder.json only after checking the VM disk layout.
-
-## Current artifacts from the debian11 validation
-
-Not in this repo (2.8 GB); they live on debian11 under
-`/usr/local/iwrt-build/immortalwrt-imagebuilder-25.12.2-x86-64.Linux-x86_64/bin/targets/x86/64/`.
+- Keep `kernel_partsize_mb + rootfs_partsize_mb` within the 4 GiB disk; verify.py checks
+  the arithmetic and the actual GPT before publishing.

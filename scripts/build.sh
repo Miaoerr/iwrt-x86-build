@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
-# Build an official ImmortalWrt x86_64 ImageBuilder image with a fixed 4063 MiB rootfs.
+# Build an official ImmortalWrt x86_64 ImageBuilder image with a fixed 128 MiB boot
+# partition and 3967 MiB rootfs (total image still fits the 4 GiB iwrt disk).
 set -euo pipefail
 
 VERSION="$1"
 CFG_FILE="${GITHUB_WORKSPACE:-.}/builder.json"
 ROOT="${GITHUB_WORKSPACE:-.}"
 
-ROOTFS_PARTSIZE=$(python3 - "$CFG_FILE" <<'PY'
+read_cfg() {
+  python3 - "$CFG_FILE" "$1" <<'PY'
 import json,sys
 c=json.load(open(sys.argv[1]))
-print(c["rootfs_partsize_mb"])
+print(c[sys.argv[2]])
 PY
-)
-EXTRA_NAME=$(python3 - "$CFG_FILE" <<'PY'
-import json,sys
-c=json.load(open(sys.argv[1]))
-print(c["image_suffix"])
-PY
-)
+}
+
+KERNEL_PARTSIZE=$(read_cfg kernel_partsize_mb)
+ROOTFS_PARTSIZE=$(read_cfg rootfs_partsize_mb)
+EXTRA_NAME=$(read_cfg image_suffix)
 
 BASE="https://downloads.immortalwrt.org/releases/${VERSION}/targets/x86/64"
 WORK="${ROOT}/work"
@@ -45,11 +45,26 @@ cd "$IB_DIR"
 # We only need disk images; ISO/qcow/vdi/vmdk/vhdx require extra tools and are large.
 sed -i -E 's/^CONFIG_(ISO_IMAGES|QCOW2_IMAGES|VDI_IMAGES|VMDK_IMAGES|VHDX_IMAGES)=y/# CONFIG_\1_IMAGES is not set/' .config
 
+# ImageBuilder's `make image` only forwards ROOTFS_PARTSIZE; the kernel/boot
+# partition size must be set in the ImageBuilder .config.
+if grep -q '^CONFIG_TARGET_KERNEL_PARTSIZE=' .config; then
+  sed -i "s/^CONFIG_TARGET_KERNEL_PARTSIZE=.*/CONFIG_TARGET_KERNEL_PARTSIZE=${KERNEL_PARTSIZE}/" .config
+else
+  echo "CONFIG_TARGET_KERNEL_PARTSIZE=${KERNEL_PARTSIZE}" >> .config
+fi
+if grep -q '^CONFIG_TARGET_ROOTFS_PARTSIZE=' .config; then
+  sed -i "s/^CONFIG_TARGET_ROOTFS_PARTSIZE=.*/CONFIG_TARGET_ROOTFS_PARTSIZE=${ROOTFS_PARTSIZE}/" .config
+else
+  echo "CONFIG_TARGET_ROOTFS_PARTSIZE=${ROOTFS_PARTSIZE}" >> .config
+fi
+echo "== partition config =="
+grep -E '^CONFIG_TARGET_(KERNEL|ROOTFS)_PARTSIZE=' .config
+
 export TMPDIR="$WORK/tmp"
 export HOME="$WORK/home"
 PKGS="$(cat "${ROOT}/pkgs-all.txt")"
 
-echo "== make image: PROFILE=generic ROOTFS_PARTSIZE=${ROOTFS_PARTSIZE} EXTRA_IMAGE_NAME=${EXTRA_NAME} =="
+echo "== make image: PROFILE=generic KERNEL_PARTSIZE=${KERNEL_PARTSIZE} ROOTFS_PARTSIZE=${ROOTFS_PARTSIZE} EXTRA_IMAGE_NAME=${EXTRA_NAME} =="
 set +e
 make image PROFILE="generic" ROOTFS_PARTSIZE="${ROOTFS_PARTSIZE}" PACKAGES="${PKGS}" EXTRA_IMAGE_NAME="${EXTRA_NAME}" > "$WORK/build.log" 2>&1
 rc=$?

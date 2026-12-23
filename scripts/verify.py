@@ -37,6 +37,28 @@ def main():
     forbidden = read_names(os.path.join(root, "assert", "forbidden.txt"))
     pkgs = read_names(os.path.join(root, "pkgs-all.txt"))
 
+    # Validate the configured partition arithmetic before trusting the image.
+    # x86 GPT layout: p1 starts at 512, p2 starts right after p1, and the
+    # whole image (including metadata) must fit the 4 GiB target disk.
+    try:
+        kp_mb = int(cfg["kernel_partsize_mb"])
+        rp_mb = int(cfg["rootfs_partsize_mb"])
+        if cfg["expected_kernel_sectors"] != kp_mb * 2048:
+            errors.append(f"kernel sectors {cfg['expected_kernel_sectors']} != {kp_mb} MiB * 2048")
+        if cfg["expected_rootfs_sectors"] != rp_mb * 2048:
+            errors.append(f"rootfs sectors {cfg['expected_rootfs_sectors']} != {rp_mb} MiB * 2048")
+        if cfg["expected_rootfs_start"] != cfg["expected_boot_start"] + cfg["expected_kernel_sectors"]:
+            errors.append("expected_rootfs_start != expected_boot_start + expected_kernel_sectors")
+        end_sector = cfg["expected_rootfs_start"] + cfg["expected_rootfs_sectors"]
+        if end_sector * 512 > cfg["max_image_bytes"]:
+            errors.append(f"partition end {end_sector * 512} exceeds disk {cfg['max_image_bytes']}")
+        print(f"configured layout: boot={kp_mb} MiB ({cfg['expected_kernel_sectors']} sectors), "
+              f"rootfs={rp_mb} MiB ({cfg['expected_rootfs_sectors']} sectors), "
+              f"p2_start={cfg['expected_rootfs_start']}, end_sector={end_sector}, "
+              f"end_bytes={end_sector * 512}, disk={cfg['max_image_bytes']}")
+    except KeyError as e:
+        errors.append(f"builder.json missing key: {e}")
+
     # manifest
     if not os.path.isfile(man_path):
         errors.append(f"manifest not found: {man_path}")
@@ -93,7 +115,7 @@ def main():
                 name = e[56:128].decode("utf-16-le", "ignore").rstrip("\x00")
                 entries[i + 1] = {"first": first, "last": last, "sectors": last - first + 1, "name": name}
             info["partitions"] = entries
-            # expected: 1=Linux filesystem 512..66047 (32M), 2=Linux fs 66048.. expected rootfs, 128=BIOS boot 34..511
+            # expected: 1=Linux filesystem (boot/kernel), 2=Linux fs (rootfs), 128=BIOS boot 34..511
             if 1 not in entries or 2 not in entries or 128 not in entries:
                 errors.append(f"GPT partitions unexpected: {entries}")
             else:
