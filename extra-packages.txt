@@ -200,3 +200,13 @@ ucode-mod-lua
 unzip
 xtables-nft
 zerotier
+attendedsysupgrade-common
+grub2
+grub2-efi
+luci-app-attendedsysupgrade
+luci-i18n-attendedsysupgrade-zh-cn
+luci-i18n-firewall-zh-cn
+luci-i18n-package-manager-zh-cn
+owut
+rpcd-mod-rpcsys
+ucode-mod-uclient

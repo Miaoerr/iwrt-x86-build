@@ -8,8 +8,13 @@ ImageBuilder builds on a PVE VM.
 - Use the official `downloads.immortalwrt.org` ImageBuilder of a fixed stable version.
 - **Official default packages are not listed here**: ImageBuilder always adds
   `DEFAULT_PACKAGES` + profile packages + kernel automatically.
-- `extra-packages.txt` = only the user's extra packages (installed packages not in the
-  official default manifest; currently 202, including zerotier/tailscale/openclash/etc.).
+- `extra-packages.txt` = packages to add beyond the ImageBuilder default set (currently
+  212: 202 installed packages not in the official release manifest such as
+  zerotier/tailscale/openclash/etc., plus 10 packages present in the official release
+  manifest but not in the ImageBuilder default set: attendedsysupgrade-common, grub2,
+  grub2-efi, luci-app-attendedsysupgrade, luci-i18n-attendedsysupgrade-zh-cn,
+  luci-i18n-firewall-zh-cn, luci-i18n-package-manager-zh-cn, owut, rpcd-mod-rpcsys,
+  ucode-mod-uclient).
 - `must-keep.txt` = empty by default. Only put official-default packages that might be
   removed by upstream but must be kept; currently none.
 - `assert/forbidden.txt` = empty by default (optional build assertion for packages the
@@ -46,8 +51,9 @@ ImageBuilder builds on a PVE VM.
    - validates the configured arithmetic first: kernel sectors = 128*2048,
      rootfs sectors = 3967*2048, p2 start = 512 + kernel sectors, partition end
      <= 4,294,967,296 bytes;
-   - expected manifest = official default manifest ∪ extra-packages ∪ must-keep;
-     asserts every expected package is present (no fixed manifest count);
+   - expected manifest = official release manifest ∪ extra-packages ∪ must-keep;
+     asserts every expected package is present and nothing unexpected is present
+     (no fixed manifest count);
    - forbidden packages (if any) absent; required packages present;
    - GPT layout: p1 `512..262655` (128 MiB), p2 `262656..8387071` (3967 MiB),
      p128 `34..511` (BIOS boot);

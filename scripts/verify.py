@@ -82,6 +82,9 @@ def main():
     missing_req = sorted(expected - man_names)
     if missing_req:
         errors.append(f"manifest missing expected packages: {missing_req[:20]} (total {len(missing_req)})")
+    unexpected = sorted(man_names - expected)
+    if unexpected:
+        errors.append(f"manifest has unexpected packages: {unexpected[:20]} (total {len(unexpected)})")
 
     # image exists
     if not os.path.isfile(img_path):
