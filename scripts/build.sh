@@ -63,8 +63,8 @@ grep -E '^CONFIG_TARGET_(KERNEL|ROOTFS)_PARTSIZE=' .config
 
 export TMPDIR="$WORK/tmp"
 export HOME="$WORK/home"
-EXTRA_PKGS="$(grep -vE '^\s*(#|$)' "${ROOT}/extra-packages.txt" | tr '\n' ' ')"
-MUST_KEEP="$(grep -vE '^\s*(#|$)' "${ROOT}/must-keep.txt" | tr '\n' ' ')"
+EXTRA_PKGS="$(awk 'NF && $1 !~ /^#/ {printf "%s ", $1}' "${ROOT}/extra-packages.txt")"
+MUST_KEEP="$(awk 'NF && $1 !~ /^#/ {printf "%s ", $1}' "${ROOT}/must-keep.txt")"
 PKGS="${EXTRA_PKGS} ${MUST_KEEP}"
 echo "extra packages: $(wc -w <<< "$EXTRA_PKGS"), must-keep: $(wc -w <<< "$MUST_KEEP")"
 
